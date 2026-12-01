@@ -38,14 +38,14 @@
   },
   "homepage": "https://github.com/domengabrovsek/telegram-notify-bot#readme",
   "devDependencies": {
-    "@biomejs/biome": "2.6.3",
-    "@types/node": "26.6.5",
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "26.6.6",
     "typescript": "7.0.2",
-    "vite": "8.3.5",
-    "vitest": "5.0.5"
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
   },
   "dependencies": {
-    "@aws-sdk/client-ssm": "3.1156.0"
+    "@aws-sdk/client-ssm": "3.1176.0"
   },
   "engines": {
     "node": ">=26"
