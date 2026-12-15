@@ -1,7 +1,13 @@
 import { buildSecurityAlert, isAuthorized } from '@/auth/authorizer';
 import { forgetParameter, getJarvisTarget, getTelegramConfig, JARVIS_PARAMETER } from '@/services/config';
+import { attachToPr } from '@/services/pr-thread';
 import { sendMessage } from '@/services/telegram-client';
-import { extractMessageText, parseAndValidateBody } from '@/validators/message-validator';
+import {
+  extractMessageText,
+  extractPrReference,
+  type PrReference,
+  parseAndValidateBody,
+} from '@/validators/message-validator';
 
 /* Processes a single raw message body from a Function URL request.
    Handles both Telegram webhook updates and direct API calls. */
@@ -50,6 +56,12 @@ export async function processMessage(rawBody: string): Promise<void> {
       return;
     }
 
+    const prReference = extractPrReference(body);
+    if (prReference && (await attachedToPr(prReference, body.chat_id))) return;
+    if (!prReference && (body.pr !== undefined || body.state !== undefined)) {
+      console.warn('Ignoring a malformed pr reference, sending as a normal message');
+    }
+
     if (body.bot === 'jarvis' && (await sentAsJarvis(messageText))) return;
     if (body.bot !== undefined && body.bot !== 'jarvis') {
       console.warn('Unknown bot requested, sending with the default bot');
@@ -61,6 +73,31 @@ export async function processMessage(rawBody: string): Promise<void> {
   }
 
   console.error('No chat_id provided in request');
+}
+
+const DEPLOY_NOTES: Record<PrReference['state'], string> = {
+  deployed: 'Deployed',
+  deploy_failed: 'Deploy failed',
+};
+
+/* Adds a deploy result to the PR's message. False when the PR has no message in
+   this chat or the attach fails, so the caller sends the notice as usual. */
+async function attachedToPr(reference: PrReference, chatId: string): Promise<boolean> {
+  try {
+    const outcome = await attachToPr(
+      { repo: reference.repo, number: reference.number, status: reference.state, note: DEPLOY_NOTES[reference.state] },
+      chatId,
+    );
+    if (outcome === 'missing') return false;
+    console.log(`Deploy result attached to PR message (${outcome})`);
+    return true;
+  } catch (error) {
+    console.error(
+      'Failed to attach deploy result to PR message, sending it instead:',
+      error instanceof Error ? error.message : 'Unknown error',
+    );
+    return false;
+  }
 }
 
 /* Sends through the Jarvis bot. On any failure it forgets the cached token, so a

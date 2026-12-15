@@ -34,22 +34,46 @@ curl -X POST "$WEBHOOK_URL" \
 
 Add `"bot": "jarvis"` to send as the Jarvis bot instead, to the owner's chat with it. The Lambda reads that bot's token and chat ID from `/personal-api/reminders`, the reminders service's env blob, so the token is rotated in one place. The `chat_id` must still be on the allowlist. If the Jarvis send fails, the message goes out through this bot instead.
 
-Plain text only, 4096 characters max. The endpoint always answers `200` so Telegram does not queue retries, which means a rejected or failed send shows up in CloudWatch, not in the response. Telegram 429s and 5xx are retried twice with exponential backoff.
+Plain text only, 4096 characters max. The endpoint always answers `200` so Telegram does not queue retries, which means a rejected or failed send shows up in CloudWatch, not in the response. Telegram 429s, 5xx and network errors are retried twice with exponential backoff, and each request times out after 4 seconds.
+
+### Attaching a deploy to a PR
+
+A deploy notification can land on the PR's message instead of arriving as a new one:
+
+```json
+{
+  "chat_id": "123456789",
+  "message": { "text": "✅ Deployment Succeeded" },
+  "pr": { "repo": "owner/name", "number": 123 },
+  "state": "deployed"
+}
+```
+
+`state` is `deployed` or `deploy_failed`. If the PR has a message in that same chat, the Lambda adds the deploy to its timeline, edits it and sets the reaction, and sends nothing else. If it has none, or `pr`/`state` is malformed, or the attach fails, the text goes out as a normal message. The `chat_id` allow-list check runs first either way.
 
 ## GitHub webhooks
 
-A request carrying an `X-GitHub-Event` header is a GitHub repository webhook. The handler checks `X-Hub-Signature-256` against the secret in SSM `/telegram-notify-bot/github-webhook-secret`, which OpenTofu generates. It then sends the admin chat a PR message only when the event is actionable (`src/services/github-message.ts`):
+A request carrying an `X-GitHub-Event` header is a GitHub repository webhook. The handler checks `X-Hub-Signature-256` against the secret in SSM `/telegram-notify-bot/github-webhook-secret`, which OpenTofu generates.
 
-- ✅ **Ready to merge**: an approving review. The Claude reviewer approves only once none of its threads is open.
-- 🟡 **Needs you**: changes requested, a review requested from the repo owner, or someone other than the owner commenting or reviewing.
-- 🟣 **Merged**: a PR merged into the default branch.
+Each PR gets one message in the admin chat. The first event the Lambda handles for a PR sends it; every later event edits it in place and sets the bot's reaction to the PR's current status. The message shows the title, branch, repo and link, the status, and a timeline of events with Ljubljana times. Edits and reactions do not notify, only the first post does.
 
-Opened, pushed and unmerged-closed PRs, bot comments, the Claude reviewer's thread traffic and the owner's own activity send nothing.
+| Status | Reaction | Events |
+|--------|----------|--------|
+| In review | 👀 | opened, reopened, ready for review |
+| Needs you | ✍ | changes requested, a review requested from the owner, someone other than the owner commenting or reviewing |
+| Ready to merge | 👍 | an approving review. The Claude reviewer approves only once none of its threads is open |
+| Merged | 🎉 | merged into the default branch |
+| Closed | 👎 | closed without merging |
+| Deployed | 🏆 | a deploy attached through the API |
+| Deploy failed | 😱 | a failed deploy attached through the API |
+
+Bots may set one reaction per message, from Telegram's fixed [ReactionTypeEmoji](https://core.telegram.org/bots/api#reactiontypeemoji) list, so the mapping lives in `src/services/pr-status.ts`. A merged PR changes status only on a deploy, and a late "opened" never undoes a review.
+
+The DynamoDB table `telegram-notify-bot-pr-messages` keeps one row per PR (`repo#number`): chat, sending bot, message id and timeline, expiring 60 days after the last event. Writes are conditional, so two concurrent first events send one message and no event is lost. A redelivered webhook (same `X-GitHub-Delivery`) is not added twice. If the message can no longer be edited, a new one replaces it.
 
 - A bad or missing signature gets `401` and sends nothing. `ping` and unhandled events get `200` and send nothing.
-- It handles `pull_request` (opened, closed, review_requested) on the default branch, `issue_comment` (created, on a PR), `pull_request_review` (submitted) and `pull_request_review_comment` (created). Comments and reviews by bots are skipped.
-- A new PR shows its commit count, not the commit list, because the Lambda has no GitHub token.
-- A failed Telegram send returns `502`, so the delivery shows as failed in GitHub and can be redelivered.
+- It handles `pull_request` (opened, reopened, ready_for_review, closed, review_requested) on the default branch, `issue_comment` (created, on a PR) and `pull_request_review` (submitted). Comments and reviews by bots are skipped.
+- A failed Telegram or DynamoDB call returns `502`, so the delivery shows as failed in GitHub and can be redelivered.
 
 ## Deploying
 
