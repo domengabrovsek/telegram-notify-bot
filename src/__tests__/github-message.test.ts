@@ -1,4 +1,4 @@
-import { buildGitHubMessage } from '@/services/github-message';
+import { toPrEvent } from '@/services/github-message';
 import type { GitHubWebhookPayload } from '@/types';
 
 const owner = { login: 'domengabrovsek', type: 'User' };
@@ -10,6 +10,7 @@ const repository = {
 };
 const prLink = 'https://github.com/domengabrovsek/home-infra/pull/42';
 const pullRequest = {
+  number: 42,
   title: 'feat: add webhook',
   html_url: prLink,
   user: owner,
@@ -37,137 +38,142 @@ const reviewEvent = (state: string, user = reviewerBot, body: string | null = nu
 const commentEvent = (user = alice, overrides: Partial<GitHubWebhookPayload> = {}): GitHubWebhookPayload => ({
   action: 'created',
   repository,
-  issue: { title: 'feat: add webhook', pull_request: { url: 'https://api.github.com/pulls/42' } },
+  issue: {
+    number: 42,
+    title: 'feat: add webhook',
+    html_url: prLink,
+    pull_request: { url: 'https://api.github.com/pulls/42' },
+  },
   comment: { body: 'Can you rebase?', html_url: `${prLink}#issuecomment-1`, user },
   ...overrides,
 });
 
-describe('buildGitHubMessage', () => {
-  describe('ready to merge', () => {
+const base = { repo: 'domengabrovsek/home-infra', number: 42, title: 'feat: add webhook', link: prLink };
+
+describe('toPrEvent', () => {
+  describe('open', () => {
+    it('reports an opened PR with its branches', () => {
+      expect(toPrEvent('pull_request', prEvent('opened'))).toEqual({
+        ...base,
+        branch: 'feat/webhook → main',
+        status: 'open',
+        note: 'Opened by domengabrovsek',
+      });
+    });
+
+    it.each([
+      ['reopened', 'Reopened by domengabrovsek'],
+      ['ready_for_review', 'Ready for review by domengabrovsek'],
+    ])('reports %s', (action, note) => {
+      expect(toPrEvent('pull_request', prEvent(action))).toMatchObject({ status: 'open', note });
+    });
+  });
+
+  describe('approved', () => {
     it('reports an approval, from the Claude reviewer too', () => {
-      expect(buildGitHubMessage('pull_request_review', reviewEvent('approved'))).toBe(
-        [
-          '✅ Ready to merge',
-          '',
-          '📝 feat: add webhook',
-          '👤 Approved by github-actions[bot]',
-          '📦 domengabrovsek/home-infra',
-          `🔗 ${prLink}#pullrequestreview-1`,
-        ].join('\n'),
-      );
+      expect(toPrEvent('pull_request_review', reviewEvent('approved'))).toEqual({
+        ...base,
+        status: 'approved',
+        note: 'Approved by github-actions[bot]',
+      });
     });
   });
 
   describe('needs you', () => {
-    it('reports changes requested with the review text', () => {
+    it('reports changes requested with the start of the review text', () => {
       expect(
-        buildGitHubMessage('pull_request_review', reviewEvent('changes_requested', reviewerBot, 'Fix the test')),
-      ).toBe(
-        [
-          '🟡 Needs you: Changes requested',
-          '',
-          '📝 feat: add webhook',
-          '👤 By github-actions[bot]',
-          '💭 Fix the test',
-          '📦 domengabrovsek/home-infra',
-          `🔗 ${prLink}#pullrequestreview-1`,
-        ].join('\n'),
-      );
+        toPrEvent('pull_request_review', reviewEvent('changes_requested', reviewerBot, 'Fix\n the test')),
+      ).toMatchObject({ status: 'needs_you', note: 'Changes requested by github-actions[bot]: "Fix the test"' });
     });
 
     it('reports a plain review from a person', () => {
-      expect(buildGitHubMessage('pull_request_review', reviewEvent('commented', alice))).toContain(
-        '🟡 Needs you: New review',
-      );
+      expect(toPrEvent('pull_request_review', reviewEvent('commented', alice))).toMatchObject({
+        status: 'needs_you',
+        note: 'Review by alice',
+      });
     });
 
-    it('reports a comment from someone else and truncates it to 300 characters', () => {
+    it('reports a comment from someone else and clips it to 80 characters', () => {
       const payload = commentEvent();
-      payload.comment = { ...payload.comment, body: 'x'.repeat(301) };
+      payload.comment = { ...payload.comment, body: 'x'.repeat(100) };
 
-      expect(buildGitHubMessage('issue_comment', payload)).toBe(
-        [
-          '🟡 Needs you: New comment',
-          '',
-          '📝 feat: add webhook',
-          '👤 By alice',
-          `💭 ${'x'.repeat(300)}...`,
-          '📦 domengabrovsek/home-infra',
-          `🔗 ${prLink}#issuecomment-1`,
-        ].join('\n'),
-      );
+      expect(toPrEvent('issue_comment', payload)).toEqual({
+        ...base,
+        status: 'needs_you',
+        note: `Comment by alice: "${'x'.repeat(77)}..."`,
+      });
     });
 
     it('reports a review requested from the owner by someone else', () => {
       const payload = { ...prEvent('review_requested'), sender: alice, requested_reviewer: owner };
 
-      expect(buildGitHubMessage('pull_request', payload)).toContain(
-        '🟡 Needs you: Review requested\n\n📝 feat: add webhook\n👤 By alice',
-      );
+      expect(toPrEvent('pull_request', payload)).toMatchObject({
+        status: 'needs_you',
+        note: 'Review requested by alice',
+      });
     });
   });
 
-  describe('merged', () => {
-    it('reports a merged PR with its branches', () => {
-      expect(buildGitHubMessage('pull_request', prEvent('closed', { merged: true }))).toBe(
-        [
-          '🟣 Merged',
-          '',
-          '📝 feat: add webhook',
-          '🌿 feat/webhook → main',
-          '📦 domengabrovsek/home-infra',
-          `🔗 ${prLink}`,
-        ].join('\n'),
-      );
+  describe('closed', () => {
+    it('reports a merged PR', () => {
+      expect(toPrEvent('pull_request', prEvent('closed', { merged: true }))).toMatchObject({
+        status: 'merged',
+        note: 'Merged by domengabrovsek',
+      });
+    });
+
+    it('reports a PR closed without merging', () => {
+      expect(toPrEvent('pull_request', prEvent('closed'))).toMatchObject({
+        status: 'closed',
+        note: 'Closed without merging by domengabrovsek',
+      });
     });
 
     it('ignores PRs that target a branch other than the default branch', () => {
-      expect(
-        buildGitHubMessage('pull_request', prEvent('closed', { merged: true, base: { ref: 'release' } })),
-      ).toBeNull();
+      expect(toPrEvent('pull_request', prEvent('closed', { merged: true, base: { ref: 'release' } }))).toBeNull();
     });
   });
 
   describe('stays quiet', () => {
-    it.each(['opened', 'synchronize', 'reopened', 'ready_for_review'])('on pull_request %s', (action) => {
-      expect(buildGitHubMessage('pull_request', prEvent(action))).toBeNull();
-    });
-
-    it('on a PR closed without merging', () => {
-      expect(buildGitHubMessage('pull_request', prEvent('closed'))).toBeNull();
+    it.each(['synchronize', 'edited', 'labeled'])('on pull_request %s', (action) => {
+      expect(toPrEvent('pull_request', prEvent(action))).toBeNull();
     });
 
     it('on a review requested from someone other than the owner', () => {
       const payload = { ...prEvent('review_requested'), requested_reviewer: reviewerBot };
-      expect(buildGitHubMessage('pull_request', payload)).toBeNull();
+      expect(toPrEvent('pull_request', payload)).toBeNull();
     });
 
     it('on the Claude reviewer thread traffic', () => {
-      expect(buildGitHubMessage('pull_request_review', reviewEvent('commented'))).toBeNull();
+      expect(toPrEvent('pull_request_review', reviewEvent('commented'))).toBeNull();
     });
 
     it("on the owner's own reviews and comments", () => {
-      expect(buildGitHubMessage('pull_request_review', reviewEvent('commented', owner))).toBeNull();
-      expect(buildGitHubMessage('pull_request_review', reviewEvent('approved', owner))).toBeNull();
-      expect(buildGitHubMessage('issue_comment', commentEvent(owner))).toBeNull();
+      expect(toPrEvent('pull_request_review', reviewEvent('commented', owner))).toBeNull();
+      expect(toPrEvent('pull_request_review', reviewEvent('approved', owner))).toBeNull();
+      expect(toPrEvent('issue_comment', commentEvent(owner))).toBeNull();
     });
 
     it('on bot comments, plain-issue comments and edits', () => {
-      expect(buildGitHubMessage('issue_comment', commentEvent(reviewerBot))).toBeNull();
-      expect(buildGitHubMessage('issue_comment', commentEvent(alice, { issue: { title: 'bug' } }))).toBeNull();
-      expect(buildGitHubMessage('issue_comment', commentEvent(alice, { action: 'edited' }))).toBeNull();
+      expect(toPrEvent('issue_comment', commentEvent(reviewerBot))).toBeNull();
+      expect(toPrEvent('issue_comment', commentEvent(alice, { issue: { number: 7, title: 'bug' } }))).toBeNull();
+      expect(toPrEvent('issue_comment', commentEvent(alice, { action: 'edited' }))).toBeNull();
     });
 
     it('on dismissed reviews', () => {
-      expect(buildGitHubMessage('pull_request_review', reviewEvent('dismissed', alice))).toBeNull();
+      expect(toPrEvent('pull_request_review', reviewEvent('dismissed', alice))).toBeNull();
     });
 
     it('on review comments, which arrive again as a review', () => {
-      expect(buildGitHubMessage('pull_request_review_comment', { action: 'created', repository })).toBeNull();
+      expect(toPrEvent('pull_request_review_comment', { action: 'created', repository })).toBeNull();
     });
 
     it('on events it does not handle', () => {
-      expect(buildGitHubMessage('push', { repository })).toBeNull();
+      expect(toPrEvent('push', { repository })).toBeNull();
+    });
+
+    it('without a repository name to key the message on', () => {
+      expect(toPrEvent('pull_request', { ...prEvent('opened'), repository: { default_branch: 'main' } })).toBeNull();
     });
   });
 });

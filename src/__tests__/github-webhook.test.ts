@@ -6,23 +6,28 @@ vi.mock('@/services/config', () => ({
   getTelegramConfig: vi.fn(),
 }));
 
-vi.mock('@/services/telegram-client', () => ({
-  sendMessage: vi.fn(),
+vi.mock('@/services/pr-thread', () => ({
+  applyPrEvent: vi.fn(),
 }));
 
 import { getParameter, getTelegramConfig } from '@/services/config';
-import { sendMessage } from '@/services/telegram-client';
+import { applyPrEvent } from '@/services/pr-thread';
 
 const mockGetParameter = vi.mocked(getParameter);
 const mockGetTelegramConfig = vi.mocked(getTelegramConfig);
-const mockSendMessage = vi.mocked(sendMessage);
+const mockApply = vi.mocked(applyPrEvent);
 
 const secret = 'webhook-secret';
 
 const mergedPayload = {
   action: 'closed',
-  repository: { html_url: 'https://github.com/domengabrovsek/home-infra', default_branch: 'main' },
+  repository: {
+    html_url: 'https://github.com/domengabrovsek/home-infra',
+    full_name: 'domengabrovsek/home-infra',
+    default_branch: 'main',
+  },
   pull_request: {
+    number: 42,
     title: 'feat: add webhook',
     html_url: 'https://github.com/domengabrovsek/home-infra/pull/42',
     user: { login: 'domengabrovsek', type: 'User' },
@@ -46,7 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetParameter.mockResolvedValue(secret);
   mockGetTelegramConfig.mockResolvedValue({ botToken: 'bot-token', adminChatId: '111', additionalChatIds: ['222'] });
-  mockSendMessage.mockResolvedValue();
+  mockApply.mockResolvedValue('sent');
 });
 
 describe('handleGitHubWebhook', () => {
@@ -58,13 +63,21 @@ describe('handleGitHubWebhook', () => {
     expect(mockGetParameter).toHaveBeenCalledWith('/telegram-notify-bot/github-webhook-secret', expect.any(String));
   });
 
-  it('sends a valid signed event to the admin chat and returns 200', async () => {
+  it('applies a valid signed event to the PR message in the admin chat and returns 200', async () => {
     const { headers, body } = delivery('pull_request', mergedPayload);
 
     const result = await handleGitHubWebhook(headers, body);
 
-    expect(result).toEqual({ statusCode: 200, body: JSON.stringify({ ok: true }) });
-    expect(mockSendMessage).toHaveBeenCalledWith(expect.stringContaining('🟣 Merged'), '111', 'bot-token');
+    expect(result).toEqual({ statusCode: 200, body: JSON.stringify({ ok: true, outcome: 'sent' }) });
+    expect(mockApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repo: 'domengabrovsek/home-infra',
+        number: 42,
+        status: 'merged',
+        deliveryId: 'delivery-1',
+      }),
+      { chatId: '111', bot: 'default' },
+    );
   });
 
   it('returns 401 and sends nothing for an invalid signature', async () => {
@@ -73,7 +86,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result.statusCode).toBe(401);
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 401 and sends nothing for a missing signature', async () => {
@@ -83,7 +96,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result.statusCode).toBe(401);
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 401 for a ping with a bad signature', async () => {
@@ -100,7 +113,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result).toEqual({ statusCode: 200, body: JSON.stringify({ ok: true }) });
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 200 and sends nothing for an unhandled event', async () => {
@@ -109,7 +122,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result.statusCode).toBe(200);
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 200 and sends nothing for a bot-authored comment', async () => {
@@ -123,7 +136,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result.statusCode).toBe(200);
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 400 for a signed body that is not JSON', async () => {
@@ -136,7 +149,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result.statusCode).toBe(400);
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 500 when the secret cannot be loaded', async () => {
@@ -146,11 +159,12 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result.statusCode).toBe(500);
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockApply).not.toHaveBeenCalled();
   });
 
   it('returns 502 when Telegram delivery fails, so GitHub marks the delivery failed', async () => {
-    mockSendMessage.mockRejectedValue(new Error('Failed to send message'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockApply.mockRejectedValue(new Error('Failed to edit message'));
     const { headers, body } = delivery('pull_request', mergedPayload);
 
     const result = await handleGitHubWebhook(headers, body);
