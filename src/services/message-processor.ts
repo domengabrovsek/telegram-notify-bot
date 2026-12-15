@@ -56,7 +56,7 @@ export async function processMessage(rawBody: string): Promise<void> {
     }
 
     await sendMessage(messageText, body.chat_id, config.botToken);
-    console.log(`Message sent successfully to chat ${body.chat_id}: ${messageText}`);
+    console.log(`Message sent successfully to chat ${body.chat_id}`);
     return;
   }
 
@@ -70,12 +70,12 @@ async function sentAsJarvis(text: string): Promise<boolean> {
   try {
     const target = await getJarvisTarget();
     await sendMessage(text, target.chatId, target.botToken);
-    console.log(`Message sent as Jarvis: ${text}`);
+    console.log('Message sent as Jarvis');
     return true;
   } catch (error) {
+    /* The name only: sendMessage already logged Telegram's answer. */
     console.error(
-      'Jarvis send failed, falling back to the default bot:',
-      error instanceof Error ? error.message : error,
+      `Jarvis send failed (${error instanceof Error ? error.name : 'unknown'}), falling back to the default bot`,
     );
     forgetParameter(JARVIS_PARAMETER);
     return false;
