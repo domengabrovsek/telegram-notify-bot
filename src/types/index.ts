@@ -44,12 +44,13 @@ export interface GitHubPullRequest {
 
 export interface GitHubWebhookPayload {
   action?: string;
-  repository?: { html_url?: string; default_branch?: string };
+  repository?: { html_url?: string; full_name?: string; default_branch?: string; owner?: GitHubUser };
   pull_request?: GitHubPullRequest;
   issue?: { title?: string; pull_request?: unknown };
   comment?: { body?: string | null; html_url?: string; path?: string; user?: GitHubUser };
-  review?: { state?: string; user?: GitHubUser };
+  review?: { state?: string; body?: string | null; html_url?: string; user?: GitHubUser };
   requested_reviewer?: GitHubUser;
+  sender?: GitHubUser;
 }
 
 // Telegram webhook/API message structure

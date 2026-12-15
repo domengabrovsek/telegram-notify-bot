@@ -64,7 +64,7 @@ describe('handleGitHubWebhook', () => {
     const result = await handleGitHubWebhook(headers, body);
 
     expect(result).toEqual({ statusCode: 200, body: JSON.stringify({ ok: true }) });
-    expect(mockSendMessage).toHaveBeenCalledWith(expect.stringContaining('✅ Pull Request Merged'), '111', 'bot-token');
+    expect(mockSendMessage).toHaveBeenCalledWith(expect.stringContaining('🟣 Merged'), '111', 'bot-token');
   });
 
   it('returns 401 and sends nothing for an invalid signature', async () => {
