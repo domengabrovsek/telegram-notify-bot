@@ -1,35 +1,28 @@
+import type { PrStatus } from '@/services/pr-status';
 import type { GitHubUser, GitHubWebhookPayload } from '@/types';
 
-/* Turns a GitHub webhook delivery into a Telegram message only when it needs the
-   owner or closes the loop. Three kinds reach the chat:
-   - ✅ Ready to merge: an approving review. The Claude reviewer approves only once
-     none of its threads is open.
-   - 🟡 Needs you: changes requested, a review requested from the owner, or a
-     person other than the owner commenting or reviewing.
-   - 🟣 Merged.
-   Everything else (opened, pushed, closed unmerged, bot comments, the owner's own
-   activity) stays out of the chat. */
+/* Turns a GitHub webhook delivery into an event on the PR's one Telegram message.
+   Events that matter to the owner count:
+   - open: the PR was opened, reopened or marked ready for review.
+   - needs_you: changes requested, a review requested from the owner, or a person
+     other than the owner commenting or reviewing.
+   - approved: an approving review. The Claude reviewer approves only once none of
+     its threads is open.
+   - merged, closed.
+   Bot comments, the Claude reviewer's thread traffic and the owner's own comments
+   are not events. */
 
-type Kind = 'ready' | 'needs_you' | 'merged';
-
-interface PrNotification {
-  kind: Kind;
-  reason: string;
+export interface PrEvent {
+  repo: string;
+  number: number;
+  status: PrStatus;
+  note: string;
   title?: string | undefined;
-  actor?: string | undefined;
-  body?: string | null | undefined;
   branch?: string | undefined;
-  repository: string;
   link?: string | undefined;
 }
 
-const HEADERS: Record<Kind, string> = {
-  ready: '✅ Ready to merge',
-  needs_you: '🟡 Needs you',
-  merged: '🟣 Merged',
-};
-
-const MAX_BODY_LENGTH = 300;
+const MAX_SNIPPET_LENGTH = 80;
 
 function isBot(user: GitHubUser | undefined): boolean {
   return user?.type === 'Bot';
@@ -45,98 +38,91 @@ function fromSomeoneElse(user: GitHubUser | undefined, owner: string | undefined
   return !isBot(user) && !isOwner(user, owner);
 }
 
-export function toPrNotification(event: string, payload: GitHubWebhookPayload): PrNotification | null {
-  const repository = payload.repository?.full_name ?? payload.repository?.html_url ?? '';
+/* The first words of a comment, on one line, for the timeline. */
+function snippet(body: string | null | undefined): string {
+  const flat = (body ?? '').replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  const clipped = flat.length > MAX_SNIPPET_LENGTH ? `${flat.slice(0, MAX_SNIPPET_LENGTH - 3)}...` : flat;
+  return `: "${clipped}"`;
+}
+
+function by(user: GitHubUser | undefined): string {
+  return user?.login ? ` by ${user.login}` : '';
+}
+
+const OPEN_NOTES: Record<string, string> = {
+  opened: 'Opened',
+  reopened: 'Reopened',
+  ready_for_review: 'Ready for review',
+};
+
+export function toPrEvent(event: string, payload: GitHubWebhookPayload): PrEvent | null {
+  const repo = payload.repository?.full_name;
   const owner = payload.repository?.owner?.login;
   const pr = payload.pull_request;
+  if (!repo) return null;
 
   switch (event) {
     case 'pull_request': {
-      if (!pr || pr.base?.ref !== payload.repository?.default_branch) return null;
+      if (!pr?.number || pr.base?.ref !== payload.repository?.default_branch) return null;
+      const common = {
+        repo,
+        number: pr.number,
+        title: pr.title,
+        branch: pr.head?.ref && pr.base?.ref ? `${pr.head.ref} → ${pr.base.ref}` : undefined,
+        link: pr.html_url,
+      };
+      const action = payload.action ?? '';
 
-      if (payload.action === 'closed' && pr.merged) {
-        const branch = pr.head?.ref && pr.base?.ref ? `${pr.head.ref} → ${pr.base.ref}` : undefined;
-        return { kind: 'merged', reason: '', title: pr.title, branch, repository, link: pr.html_url };
+      if (action in OPEN_NOTES) {
+        return { ...common, status: 'open', note: `${OPEN_NOTES[action]}${by(payload.sender)}` };
+      }
+      if (action === 'closed') {
+        return pr.merged
+          ? { ...common, status: 'merged', note: `Merged${by(payload.sender)}` }
+          : { ...common, status: 'closed', note: `Closed without merging${by(payload.sender)}` };
       }
       if (
-        payload.action === 'review_requested' &&
+        action === 'review_requested' &&
         isOwner(payload.requested_reviewer, owner) &&
         !isOwner(payload.sender, owner)
       ) {
-        return {
-          kind: 'needs_you',
-          reason: 'Review requested',
-          title: pr.title,
-          actor: payload.sender?.login,
-          repository,
-          link: pr.html_url,
-        };
+        return { ...common, status: 'needs_you', note: `Review requested${by(payload.sender)}` };
       }
       return null;
     }
 
     case 'pull_request_review': {
       const { review } = payload;
-      if (payload.action !== 'submitted' || isOwner(review?.user, owner)) return null;
+      if (!pr?.number || payload.action !== 'submitted' || isOwner(review?.user, owner)) return null;
 
-      const common = {
-        title: pr?.title,
-        actor: review?.user?.login,
-        repository,
-        link: review?.html_url ?? pr?.html_url,
-      };
-      if (review?.state === 'approved') return { kind: 'ready', reason: '', ...common };
+      const common = { repo, number: pr.number, title: pr.title, link: pr.html_url };
+      if (review?.state === 'approved') return { ...common, status: 'approved', note: `Approved${by(review.user)}` };
       if (review?.state === 'changes_requested') {
-        return { kind: 'needs_you', reason: 'Changes requested', body: review.body, ...common };
+        return { ...common, status: 'needs_you', note: `Changes requested${by(review.user)}${snippet(review.body)}` };
       }
       /* A bot's plain review is the Claude reviewer's thread traffic, which ends in an approval. */
       if (review?.state === 'commented' && fromSomeoneElse(review.user, owner)) {
-        return { kind: 'needs_you', reason: 'New review', body: review.body, ...common };
+        return { ...common, status: 'needs_you', note: `Review${by(review.user)}${snippet(review.body)}` };
       }
       return null;
     }
 
     case 'issue_comment': {
       const { comment, issue } = payload;
-      if (payload.action !== 'created' || !issue?.pull_request || !fromSomeoneElse(comment?.user, owner)) return null;
+      if (payload.action !== 'created' || !issue?.pull_request || !issue.number) return null;
+      if (!fromSomeoneElse(comment?.user, owner)) return null;
       return {
-        kind: 'needs_you',
-        reason: 'New comment',
+        repo,
+        number: issue.number,
         title: issue.title,
-        actor: comment?.user?.login,
-        body: comment?.body,
-        repository,
-        link: comment?.html_url,
+        link: issue.html_url,
+        status: 'needs_you',
+        note: `Comment${by(comment?.user)}${snippet(comment?.body)}`,
       };
     }
 
     default:
       return null;
   }
-}
-
-export function formatPrNotification(n: PrNotification): string {
-  const header = n.reason ? `${HEADERS[n.kind]}: ${n.reason}` : HEADERS[n.kind];
-
-  let body = (n.body ?? '').trim();
-  if (body.length > MAX_BODY_LENGTH) {
-    body = `${body.substring(0, MAX_BODY_LENGTH)}...`;
-  }
-
-  const by = n.kind === 'ready' ? 'Approved by' : 'By';
-  const lines = [
-    n.title && `📝 ${n.title}`,
-    n.actor && `👤 ${by} ${n.actor}`,
-    body && `💭 ${body}`,
-    n.branch && `🌿 ${n.branch}`,
-    n.repository && `📦 ${n.repository}`,
-    n.link && `🔗 ${n.link}`,
-  ].filter(Boolean);
-
-  return `${header}\n\n${lines.join('\n')}`;
-}
-
-export function buildGitHubMessage(event: string, payload: GitHubWebhookPayload): string | null {
-  const notification = toPrNotification(event, payload);
-  return notification ? formatPrNotification(notification) : null;
 }

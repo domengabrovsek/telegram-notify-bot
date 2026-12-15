@@ -11,13 +11,19 @@ vi.mock('@/services/telegram-client', () => ({
   sendMessage: vi.fn(),
 }));
 
+vi.mock('@/services/pr-thread', () => ({
+  attachToPr: vi.fn(),
+}));
+
 import { forgetParameter, getJarvisTarget, getTelegramConfig } from '@/services/config';
+import { attachToPr } from '@/services/pr-thread';
 import { sendMessage } from '@/services/telegram-client';
 
 const mockGetConfig = vi.mocked(getTelegramConfig);
 const mockSendMessage = vi.mocked(sendMessage);
 const mockGetJarvisTarget = vi.mocked(getJarvisTarget);
 const mockForgetParameter = vi.mocked(forgetParameter);
+const mockAttach = vi.mocked(attachToPr);
 
 const defaultConfig = {
   botToken: 'test-token',
@@ -28,7 +34,8 @@ const defaultConfig = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetConfig.mockResolvedValue(defaultConfig);
-  mockSendMessage.mockResolvedValue();
+  mockSendMessage.mockResolvedValue(1);
+  mockAttach.mockResolvedValue('edited');
   mockGetJarvisTarget.mockResolvedValue({ botToken: 'jarvis-token', chatId: '444' });
 });
 
@@ -176,5 +183,82 @@ describe('processMessage', () => {
     await processMessage(body);
 
     expect(mockSendMessage).toHaveBeenCalledWith('hi', '222', 'test-token');
+  });
+
+  describe('with a pr reference', () => {
+    const deploy = (overrides: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        chat_id: '111',
+        message: { text: '✅ Deployment Succeeded' },
+        pr: { repo: 'domengabrovsek/home-infra', number: 42 },
+        state: 'deployed',
+        ...overrides,
+      });
+
+    it('attaches the deploy to the PR message and sends nothing else', async () => {
+      await processMessage(deploy());
+
+      expect(mockAttach).toHaveBeenCalledWith(
+        { repo: 'domengabrovsek/home-infra', number: 42, status: 'deployed', note: 'Deployed' },
+        '111',
+      );
+      expect(mockSendMessage).not.toHaveBeenCalled();
+    });
+
+    it('attaches a failed deploy', async () => {
+      await processMessage(deploy({ state: 'deploy_failed' }));
+
+      expect(mockAttach).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'deploy_failed', note: 'Deploy failed' }),
+        '111',
+      );
+    });
+
+    it('sends the message as today when the PR has no stored message', async () => {
+      mockAttach.mockResolvedValue('missing');
+
+      await processMessage(deploy());
+
+      expect(mockSendMessage).toHaveBeenCalledWith('✅ Deployment Succeeded', '111', 'test-token');
+    });
+
+    it('sends the message as today when attaching fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockAttach.mockRejectedValue(new Error('DynamoDB down'));
+
+      await processMessage(deploy());
+
+      expect(mockSendMessage).toHaveBeenCalledWith('✅ Deployment Succeeded', '111', 'test-token');
+    });
+
+    it('checks the chat allow-list before attaching', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await processMessage(deploy({ chat_id: '999' }));
+
+      expect(mockAttach).not.toHaveBeenCalled();
+      expect(mockSendMessage.mock.calls[0]?.[0]).toContain('Unauthorized API call');
+    });
+
+    it.each([
+      ['an unknown state', { state: 'shipped' }],
+      ['a missing state', { state: undefined }],
+      ['a bad repo', { pr: { repo: 'not a repo', number: 42 } }],
+      ['a bad number', { pr: { repo: 'o/r', number: '42' } }],
+    ])('ignores %s and sends as today', async (_name, overrides) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await processMessage(deploy(overrides));
+
+      expect(mockAttach).not.toHaveBeenCalled();
+      expect(mockSendMessage).toHaveBeenCalledWith('✅ Deployment Succeeded', '111', 'test-token');
+    });
+
+    it('leaves callers without a pr reference untouched', async () => {
+      await processMessage(JSON.stringify({ chat_id: '222', message: { text: 'hello' } }));
+
+      expect(mockAttach).not.toHaveBeenCalled();
+      expect(mockSendMessage).toHaveBeenCalledWith('hello', '222', 'test-token');
+    });
   });
 });

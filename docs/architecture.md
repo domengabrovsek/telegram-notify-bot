@@ -44,7 +44,8 @@ flowchart LR
 | SSM parameters (x3) | Bot token, admin chat ID, additional chat IDs |
 | CloudWatch log group | Lambda logs with 7-day retention |
 | EventBridge rule | Pings Lambda every 5 min to avoid cold starts |
+| DynamoDB table `telegram-notify-bot-pr-messages` | One row per PR message (chat, bot, message id, timeline), on-demand billing, 60-day TTL on `expiresAt`. The Lambda may only GetItem, PutItem and UpdateItem on it |
 
 ## Deployment IAM Requirements
 
-The GitHub Actions deployment role needs permissions for: Lambda, API Gateway, IAM, SSM, KMS, SQS, CloudWatch Logs, EventBridge, S3 (state), and STS.
+The GitHub Actions deployment role needs permissions for: Lambda, API Gateway, IAM, SSM, KMS, SQS, CloudWatch Logs, EventBridge, DynamoDB, S3 (state), and STS.

@@ -39,3 +39,28 @@ export function extractMessageText(body: TelegramMessage): string | null {
   const trimmed = body.message.text.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
+
+export type DeployState = 'deployed' | 'deploy_failed';
+
+export interface PrReference {
+  repo: string;
+  number: number;
+  state: DeployState;
+}
+
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const DEPLOY_STATES: readonly string[] = ['deployed', 'deploy_failed'];
+
+/* Reads the optional { pr: { repo, number }, state } that attaches a deploy result
+   to a PR's message. Anything malformed yields null, so the call sends as usual. */
+export function extractPrReference(body: TelegramMessage): PrReference | null {
+  const { pr, state } = body;
+  if (pr === undefined && state === undefined) return null;
+  if (!pr || typeof pr !== 'object' || typeof state !== 'string' || !DEPLOY_STATES.includes(state)) return null;
+
+  const { repo, number } = pr as { repo?: unknown; number?: unknown };
+  if (typeof repo !== 'string' || !REPO_PATTERN.test(repo)) return null;
+  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
+
+  return { repo, number, state: state as DeployState };
+}

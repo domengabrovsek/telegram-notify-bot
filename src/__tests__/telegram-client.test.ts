@@ -7,7 +7,7 @@ vi.mock('node:timers/promises', () => ({
   setTimeout: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { sendMessage } from '@/services/telegram-client';
+import { editMessageText, sendMessage, setMessageReaction, TelegramError } from '@/services/telegram-client';
 
 function mockResponse(status: number, body: Record<string, unknown> = {}) {
   return {
@@ -91,5 +91,69 @@ describe('sendMessage', () => {
 
     await expect(sendMessage('hello', '123', 'token')).rejects.toThrow('Failed to send message');
     expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('sendMessage result', () => {
+  it('returns the id of the sent message', async () => {
+    mockFetch.mockResolvedValue(mockResponse(200, { ok: true, result: { message_id: 77 } }));
+
+    await expect(sendMessage('hello', '123', 'token')).resolves.toBe(77);
+  });
+
+  it('bounds every request with a timeout', async () => {
+    mockFetch.mockResolvedValue(mockResponse(200));
+
+    await sendMessage('hello', '123', 'token');
+
+    expect(mockFetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe('editMessageText', () => {
+  it('edits the message in place', async () => {
+    mockFetch.mockResolvedValue(mockResponse(200, { ok: true, result: true }));
+
+    await editMessageText('new text', '123', 5, 'token');
+
+    const [url, options] = mockFetch.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.telegram.org/bottoken/editMessageText');
+    expect(JSON.parse(options?.body as string)).toEqual({ chat_id: '123', message_id: 5, text: 'new text' });
+  });
+
+  it('treats "message is not modified" as success', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockFetch.mockResolvedValue(
+      mockResponse(400, { description: 'Bad Request: message is not modified: specified new message content' }),
+    );
+
+    await expect(editMessageText('same', '123', 5, 'token')).resolves.toBeUndefined();
+  });
+
+  it('throws a TelegramError with the status and description for other 400s', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockFetch.mockResolvedValue(mockResponse(400, { description: 'Bad Request: message to edit not found' }));
+
+    const error = await editMessageText('x', '123', 5, 'token').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(TelegramError);
+    expect(error).toMatchObject({ statusCode: 400, description: 'Bad Request: message to edit not found' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('setMessageReaction', () => {
+  it('sets one emoji reaction', async () => {
+    mockFetch.mockResolvedValue(mockResponse(200, { ok: true, result: true }));
+
+    await setMessageReaction('👍', '123', 5, 'token');
+
+    const [url, options] = mockFetch.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.telegram.org/bottoken/setMessageReaction');
+    expect(JSON.parse(options?.body as string)).toEqual({
+      chat_id: '123',
+      message_id: 5,
+      reaction: [{ type: 'emoji', emoji: '👍' }],
+    });
   });
 });

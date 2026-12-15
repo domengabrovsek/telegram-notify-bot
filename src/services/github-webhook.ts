@@ -1,7 +1,7 @@
 import { isValidGitHubSignature } from '@/auth/github-signature';
 import { getParameter, getTelegramConfig } from '@/services/config';
-import { buildGitHubMessage } from '@/services/github-message';
-import { sendMessage } from '@/services/telegram-client';
+import { toPrEvent } from '@/services/github-message';
+import { applyPrEvent } from '@/services/pr-thread';
 import type { GitHubWebhookPayload, HttpResponse } from '@/types';
 
 const WEBHOOK_SECRET_PARAMETER = '/telegram-notify-bot/github-webhook-secret';
@@ -44,19 +44,21 @@ export async function handleGitHubWebhook(
     return respond(400, { error: 'Invalid JSON body' });
   }
 
-  const message = buildGitHubMessage(event, payload);
-  if (!message) {
+  const prEvent = toPrEvent(event, payload);
+  if (!prEvent) {
     return respond(200, { ok: true, ignored: true });
   }
 
   try {
     const config = await getTelegramConfig();
-    await sendMessage(message, config.adminChatId, config.botToken);
+    const outcome = await applyPrEvent(
+      { ...prEvent, deliveryId: headers['x-github-delivery'] },
+      { chatId: config.adminChatId, bot: 'default' },
+    );
+    console.log('GitHub PR event applied');
+    return respond(200, { ok: true, outcome });
   } catch (error) {
-    console.error('Failed to send GitHub notification:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('Failed to apply GitHub PR event:', error instanceof Error ? error.message : 'Unknown error');
     return respond(502, { error: 'Failed to send notification' });
   }
-
-  console.log('GitHub notification sent');
-  return respond(200, { ok: true });
 }

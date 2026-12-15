@@ -33,6 +33,7 @@ export interface GitHubUser {
 }
 
 export interface GitHubPullRequest {
+  number?: number;
   title?: string;
   html_url?: string;
   user?: GitHubUser;
@@ -46,7 +47,7 @@ export interface GitHubWebhookPayload {
   action?: string;
   repository?: { html_url?: string; full_name?: string; default_branch?: string; owner?: GitHubUser };
   pull_request?: GitHubPullRequest;
-  issue?: { title?: string; pull_request?: unknown };
+  issue?: { number?: number; title?: string; html_url?: string; pull_request?: unknown };
   comment?: { body?: string | null; html_url?: string; path?: string; user?: GitHubUser };
   review?: { state?: string; body?: string | null; html_url?: string; user?: GitHubUser };
   requested_reviewer?: GitHubUser;
@@ -76,6 +77,9 @@ export interface TelegramMessage {
   chat_id?: string;
   /* 'jarvis' sends through the Jarvis bot instead of this one. */
   bot?: string;
+  /* Attaches a deploy result to the PR's message instead of sending a new one. */
+  pr?: unknown;
+  state?: unknown;
   message: {
     message_id?: number;
     from?: TelegramFrom;
