@@ -1,7 +1,7 @@
 import { formatTime, nextStatus, type PrStatus, REACTIONS, renderPrMessage } from '@/services/pr-status';
 
 /* Telegram's ReactionTypeEmoji list, the part this bot uses and the look-alikes it must avoid. */
-const ALLOWED = ['👀', '✍', '👍', '🎉', '👎', '🏆', '😱'];
+const ALLOWED = ['👀', '✍', '👍', '🎉', '👎', '⚡', '🏆', '😱'];
 
 describe('REACTIONS', () => {
   it('maps every status to one emoji Telegram accepts as a bot reaction', () => {
@@ -11,6 +11,7 @@ describe('REACTIONS', () => {
       approved: '👍',
       merged: '🎉',
       closed: '👎',
+      deploying: '⚡',
       deployed: '🏆',
       deploy_failed: '😱',
     });
@@ -31,6 +32,9 @@ describe('nextStatus', () => {
     ['approved', 'merged', 'merged'],
     ['open', 'closed', 'closed'],
     ['closed', 'open', 'open'],
+    ['merged', 'deploying', 'deploying'],
+    ['deploying', 'deployed', 'deployed'],
+    ['deploying', 'deploy_failed', 'deploy_failed'],
     ['merged', 'deployed', 'deployed'],
     ['deployed', 'deploy_failed', 'deploy_failed'],
     ['deploy_failed', 'deployed', 'deployed'],
@@ -48,6 +52,8 @@ describe('nextStatus', () => {
     ['open', 'deployed'],
     ['approved', 'deploy_failed'],
     ['closed', 'deployed'],
+    ['approved', 'deploying'],
+    ['deploying', 'needs_you'],
   ])('keeps %s when a late or stray %s arrives', (current, event) => {
     expect(nextStatus(current, event)).toBe(current);
   });

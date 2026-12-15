@@ -205,6 +205,15 @@ describe('processMessage', () => {
       expect(mockSendMessage).not.toHaveBeenCalled();
     });
 
+    it('attaches a started deploy', async () => {
+      await processMessage(deploy({ state: 'deploying' }));
+
+      expect(mockAttach).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'deploying', note: 'Deploy started' }),
+        expect.anything(),
+      );
+    });
+
     it('attaches a failed deploy', async () => {
       await processMessage(deploy({ state: 'deploy_failed' }));
 

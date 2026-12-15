@@ -40,7 +40,7 @@ export function extractMessageText(body: TelegramMessage): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-export type DeployState = 'deployed' | 'deploy_failed';
+export type DeployState = 'deploying' | 'deployed' | 'deploy_failed';
 
 export interface PrReference {
   repo: string;
@@ -49,7 +49,7 @@ export interface PrReference {
 }
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const DEPLOY_STATES: readonly string[] = ['deployed', 'deploy_failed'];
+const DEPLOY_STATES: readonly string[] = ['deploying', 'deployed', 'deploy_failed'];
 
 /* Reads the optional { pr: { repo, number }, state } that attaches a deploy result
    to a PR's message. Anything malformed yields null, so the call sends as usual. */

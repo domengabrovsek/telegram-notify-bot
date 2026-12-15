@@ -76,6 +76,7 @@ export async function processMessage(rawBody: string): Promise<void> {
 }
 
 const DEPLOY_NOTES: Record<PrReference['state'], string> = {
+  deploying: 'Deploy started',
   deployed: 'Deployed',
   deploy_failed: 'Deploy failed',
 };
