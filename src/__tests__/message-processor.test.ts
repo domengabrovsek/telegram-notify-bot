@@ -2,17 +2,22 @@ import { processMessage } from '@/services/message-processor';
 
 vi.mock('@/services/config', () => ({
   getTelegramConfig: vi.fn(),
+  getJarvisTarget: vi.fn(),
+  forgetParameter: vi.fn(),
+  JARVIS_PARAMETER: '/personal-api/reminders',
 }));
 
 vi.mock('@/services/telegram-client', () => ({
   sendMessage: vi.fn(),
 }));
 
-import { getTelegramConfig } from '@/services/config';
+import { forgetParameter, getJarvisTarget, getTelegramConfig } from '@/services/config';
 import { sendMessage } from '@/services/telegram-client';
 
 const mockGetConfig = vi.mocked(getTelegramConfig);
 const mockSendMessage = vi.mocked(sendMessage);
+const mockGetJarvisTarget = vi.mocked(getJarvisTarget);
+const mockForgetParameter = vi.mocked(forgetParameter);
 
 const defaultConfig = {
   botToken: 'test-token',
@@ -24,6 +29,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetConfig.mockResolvedValue(defaultConfig);
   mockSendMessage.mockResolvedValue();
+  mockGetJarvisTarget.mockResolvedValue({ botToken: 'jarvis-token', chatId: '444' });
 });
 
 describe('processMessage', () => {
@@ -129,5 +135,46 @@ describe('processMessage', () => {
 
     // Should not throw even though sendMessage failed
     await processMessage(body);
+  });
+
+  describe('with bot: jarvis', () => {
+    it('sends through the Jarvis bot to its chat', async () => {
+      const body = JSON.stringify({ chat_id: '222', bot: 'jarvis', message: { text: 'backup ok' } });
+
+      await processMessage(body);
+
+      expect(mockSendMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendMessage).toHaveBeenCalledWith('backup ok', '444', 'jarvis-token');
+    });
+
+    it('falls back to the default bot and forgets the token when Jarvis fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockSendMessage.mockRejectedValueOnce(new Error('Failed to send message'));
+      const body = JSON.stringify({ chat_id: '222', bot: 'jarvis', message: { text: 'backup ok' } });
+
+      await processMessage(body);
+
+      expect(mockSendMessage).toHaveBeenLastCalledWith('backup ok', '222', 'test-token');
+      expect(mockForgetParameter).toHaveBeenCalledWith('/personal-api/reminders');
+    });
+
+    it('still refuses a caller whose chat_id is not allowed', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const body = JSON.stringify({ chat_id: '999', bot: 'jarvis', message: { text: 'sneaky' } });
+
+      await processMessage(body);
+
+      expect(mockGetJarvisTarget).not.toHaveBeenCalled();
+      expect(mockSendMessage.mock.calls[0]?.[1]).toBe('111');
+    });
+  });
+
+  it('uses the default bot for an unknown bot name', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const body = JSON.stringify({ chat_id: '222', bot: 'nobody', message: { text: 'hi' } });
+
+    await processMessage(body);
+
+    expect(mockSendMessage).toHaveBeenCalledWith('hi', '222', 'test-token');
   });
 });

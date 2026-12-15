@@ -16,7 +16,7 @@ vi.mock('@aws-sdk/client-ssm', async () => {
   };
 });
 
-import { clearCache, getParameter, getTelegramConfig } from '@/services/config';
+import { clearCache, forgetParameter, getJarvisTarget, getParameter, getTelegramConfig } from '@/services/config';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -120,5 +120,31 @@ describe('getTelegramConfig', () => {
     const config = await getTelegramConfig();
 
     expect(config.additionalChatIds).toEqual([]);
+  });
+});
+
+describe('getJarvisTarget', () => {
+  it('reads the token and chat id from the reminders env blob', async () => {
+    mockSend.mockResolvedValue({ Parameter: { Value: 'TELEGRAM_BOT_TOKEN=123:abc\nTELEGRAM_CHAT_ID="444"\n' } });
+
+    await expect(getJarvisTarget()).resolves.toEqual({ botToken: '123:abc', chatId: '444' });
+    expect(mockSend.mock.calls[0]?.[0].input.Name).toBe('/personal-api/reminders');
+  });
+
+  it('throws when the blob lacks the token', async () => {
+    mockSend.mockResolvedValue({ Parameter: { Value: 'TELEGRAM_CHAT_ID=444' } });
+
+    await expect(getJarvisTarget()).rejects.toThrow('lacks TELEGRAM_BOT_TOKEN');
+  });
+});
+
+describe('forgetParameter', () => {
+  it('makes the next read fetch the parameter again', async () => {
+    mockSend.mockResolvedValue({ Parameter: { Value: 'v1' } });
+    await getParameter('/test/forget', 'Forget param');
+    forgetParameter('/test/forget');
+    await getParameter('/test/forget', 'Forget param');
+
+    expect(mockSend).toHaveBeenCalledTimes(2);
   });
 });

@@ -151,7 +151,9 @@ resource "aws_iam_role_policy" "lambda_ssm_access" {
           "ssm:GetParameters"
         ]
         Resource = [
-          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/telegram-notify-bot/*"
+          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/telegram-notify-bot/*",
+          # The Jarvis bot token and chat id, owned by home-infra's reminders service.
+          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/personal-api/reminders"
         ]
       },
       {

@@ -32,6 +32,8 @@ curl -X POST "$WEBHOOK_URL" \
   -d '{"chat_id": "123456789", "message": {"text": "Deploy finished"}}'
 ```
 
+Add `"bot": "jarvis"` to send as the Jarvis bot instead, to the owner's chat with it. The Lambda reads that bot's token and chat ID from `/personal-api/reminders`, the reminders service's env blob, so the token is rotated in one place. The `chat_id` must still be on the allowlist. If the Jarvis send fails, the message goes out through this bot instead.
+
 Plain text only, 4096 characters max. The endpoint always answers `200` so Telegram does not queue retries, which means a rejected or failed send shows up in CloudWatch, not in the response. Telegram 429s and 5xx are retried twice with exponential backoff.
 
 ## GitHub webhooks
