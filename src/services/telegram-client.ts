@@ -66,8 +66,13 @@ async function callTelegram(
         continue;
       }
 
-      console.error('Telegram call failed:', { method, statusCode: response.status, error: errorDescription });
-      throw new TelegramError(failure, response.status, errorDescription);
+      console.error('Telegram call failed');
+      /* The status and Telegram's reason travel in the message, which callers log. */
+      throw new TelegramError(
+        `${failure}: HTTP ${response.status} (${errorDescription})`,
+        response.status,
+        errorDescription,
+      );
     } catch (error) {
       if (error instanceof TelegramError) throw error;
       lastError = error instanceof Error ? error : new Error('Unknown error');
@@ -82,7 +87,7 @@ async function callTelegram(
         continue;
       }
 
-      console.error('Error calling Telegram:', { method, error: lastError.name });
+      console.error('Error calling Telegram, giving up');
     }
   }
 

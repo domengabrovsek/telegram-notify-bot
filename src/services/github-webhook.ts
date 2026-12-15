@@ -55,7 +55,7 @@ export async function handleGitHubWebhook(
       { ...prEvent, deliveryId: headers['x-github-delivery'] },
       { chatId: config.adminChatId, bot: 'default' },
     );
-    console.log('GitHub PR event applied:', outcome);
+    console.log('GitHub PR event applied');
     return respond(200, { ok: true, outcome });
   } catch (error) {
     console.error('Failed to apply GitHub PR event:', error instanceof Error ? error.message : 'Unknown error');

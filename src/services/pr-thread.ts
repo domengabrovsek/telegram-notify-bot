@@ -146,7 +146,7 @@ async function edit(record: PrRecord, messageId: number, token: string): Promise
     await editMessageText(renderPrMessage(record), record.chatId, messageId, token);
   } catch (error) {
     if (!(error instanceof TelegramError) || error.statusCode !== 400) throw error;
-    console.warn('PR message cannot be edited, sending a new one:', { statusCode: error.statusCode });
+    console.warn('PR message cannot be edited, sending a new one');
     return post(record, token, messageId);
   }
   await react(record, messageId, token);

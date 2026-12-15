@@ -89,7 +89,7 @@ async function attachedToPr(reference: PrReference, chatId: string): Promise<boo
       chatId,
     );
     if (outcome === 'missing') return false;
-    console.log('Deploy result attached to PR message:', outcome);
+    console.log('Deploy result attached to PR message');
     return true;
   } catch (error) {
     console.error(
