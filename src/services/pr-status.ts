@@ -1,7 +1,15 @@
 /* The state of one PR's Telegram message: its status, the reaction that shows it,
    and the text the message is edited to. Pure, so every rule lives here. */
 
-export type PrStatus = 'open' | 'needs_you' | 'approved' | 'merged' | 'closed' | 'deployed' | 'deploy_failed';
+export type PrStatus =
+  | 'open'
+  | 'needs_you'
+  | 'approved'
+  | 'merged'
+  | 'closed'
+  | 'deploying'
+  | 'deployed'
+  | 'deploy_failed';
 
 /* Bots may set one reaction per message, and only from Telegram's ReactionTypeEmoji
    list, which has no ✅ or 🟣. ✍ must stay U+270D without a variation selector. */
@@ -11,6 +19,7 @@ export const REACTIONS: Record<PrStatus, string> = {
   approved: '👍',
   merged: '🎉',
   closed: '👎',
+  deploying: '⚡',
   deployed: '🏆',
   deploy_failed: '😱',
 };
@@ -21,6 +30,7 @@ const LABELS: Record<PrStatus, string> = {
   approved: 'Ready to merge',
   merged: 'Merged',
   closed: 'Closed',
+  deploying: 'Deploying',
   deployed: 'Deployed',
   deploy_failed: 'Deploy failed',
 };
@@ -41,7 +51,7 @@ export interface PrView {
   timeline: TimelineEntry[];
 }
 
-const MERGED_FAMILY: PrStatus[] = ['merged', 'deployed', 'deploy_failed'];
+const MERGED_FAMILY: PrStatus[] = ['merged', 'deploying', 'deployed', 'deploy_failed'];
 const MAX_TITLE_LENGTH = 200;
 const MAX_MESSAGE_LENGTH = 4096;
 
@@ -55,7 +65,7 @@ export function isMerged(status: PrStatus): boolean {
    by a chat id, not a secret. */
 export function nextStatus(current: PrStatus | undefined, event: PrStatus): PrStatus {
   if (current === undefined) return event;
-  const deploy = event === 'deployed' || event === 'deploy_failed';
+  const deploy = event === 'deploying' || event === 'deployed' || event === 'deploy_failed';
   if (isMerged(current)) return deploy ? event : current;
   if (deploy) return current;
   if (event === 'open') return current === 'closed' ? 'open' : current;

@@ -49,7 +49,7 @@ A deploy notification can land on the PR's message instead of arriving as a new 
 }
 ```
 
-`state` is `deployed` or `deploy_failed`. If the PR is merged and has a message in that same chat, the Lambda adds the deploy to its timeline, edits it and sets the reaction, and sends nothing else. A repeat of the last deploy entry is not added again. If the PR has no message or is not merged, or `pr`/`state` is malformed, or the attach fails, the text goes out as a normal message. The `chat_id` allow-list check runs first either way.
+`state` is `deploying`, `deployed` or `deploy_failed`. If the PR is merged and has a message in that same chat, the Lambda adds the deploy to its timeline, edits it and sets the reaction, and sends nothing else. A repeat of the last deploy entry is not added again. If the PR has no message or is not merged, or `pr`/`state` is malformed, or the attach fails, the text goes out as a normal message. The `chat_id` allow-list check runs first either way.
 
 ## GitHub webhooks
 
@@ -64,6 +64,7 @@ Each PR gets one message in the admin chat. The first event the Lambda handles f
 | Ready to merge | 👍 | an approving review. The Claude reviewer approves only once none of its threads is open |
 | Merged | 🎉 | merged into the default branch |
 | Closed | 👎 | closed without merging |
+| Deploying | ⚡ | a deploy start attached through the API |
 | Deployed | 🏆 | a deploy attached through the API |
 | Deploy failed | 😱 | a failed deploy attached through the API |
 
