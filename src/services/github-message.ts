@@ -1,145 +1,112 @@
-import type { GitHubWebhookPayload } from '@/types';
+import type { GitHubUser, GitHubWebhookPayload } from '@/types';
 
-/* Ports the PR subset of the github-actions notify action's "Build message" step,
-   so a webhook delivery produces the same Telegram text as the Actions router. */
+/* Turns a GitHub webhook delivery into a Telegram message only when it needs the
+   owner or closes the loop. Three kinds reach the chat:
+   - ✅ Ready to merge: an approving review. The Claude reviewer approves only once
+     none of its threads is open.
+   - 🟡 Needs you: changes requested, a review requested from the owner, or a
+     person other than the owner commenting or reviewing.
+   - 🟣 Merged.
+   Everything else (opened, pushed, closed unmerged, bot comments, the owner's own
+   activity) stays out of the chat. */
 
-type PrEventType =
-  | 'pr_opened'
-  | 'pr_merged'
-  | 'pr_closed'
-  | 'pr_review_requested'
-  | 'pr_commented'
-  | 'pr_review_comment'
-  | 'pr_review';
+type Kind = 'ready' | 'needs_you' | 'merged';
 
 interface PrNotification {
-  eventType: PrEventType;
-  repository: string;
-  status?: string | undefined;
+  kind: Kind;
+  reason: string;
   title?: string | undefined;
   actor?: string | undefined;
-  reviewer?: string | undefined;
-  branchHead?: string | undefined;
-  branchBase?: string | undefined;
-  file?: string | undefined;
   body?: string | null | undefined;
-  commits?: number | undefined;
+  branch?: string | undefined;
+  repository: string;
   link?: string | undefined;
 }
 
-type FieldKey =
-  | 'title'
-  | 'author'
-  | 'requester'
-  | 'review_by'
-  | 'reviewer'
-  | 'branch'
-  | 'file'
-  | 'body'
-  | 'repository'
-  | 'link_pr'
-  | 'commits';
-
-const FIXED_HEADERS: Record<Exclude<PrEventType, 'pr_review'>, string> = {
-  pr_opened: '🚀 New Pull Request Opened',
-  pr_merged: '✅ Pull Request Merged',
-  pr_closed: '❌ Pull Request Closed',
-  pr_review_requested: '👋 Review Requested',
-  pr_commented: '💬 New Comment on PR',
-  pr_review_comment: '🔍 New Review Comment',
-};
-
-const REVIEW_HEADERS: Record<string, [string, string]> = {
-  approved: ['✅', 'Approved'],
-  changes_requested: ['🔴', 'Changes Requested'],
-  commented: ['💬', 'Commented'],
-};
-
-const LAYOUT: Record<PrEventType, FieldKey[]> = {
-  pr_opened: ['title', 'author', 'branch', 'repository', 'link_pr', 'commits'],
-  pr_merged: ['title', 'author', 'branch', 'repository', 'link_pr'],
-  pr_closed: ['title', 'author', 'branch', 'repository', 'link_pr'],
-  pr_review_requested: ['title', 'requester', 'reviewer', 'repository', 'link_pr'],
-  pr_commented: ['title', 'author', 'body', 'repository', 'link_pr'],
-  pr_review_comment: ['title', 'author', 'file', 'body', 'repository', 'link_pr'],
-  pr_review: ['title', 'review_by', 'repository', 'link_pr'],
+const HEADERS: Record<Kind, string> = {
+  ready: '✅ Ready to merge',
+  needs_you: '🟡 Needs you',
+  merged: '🟣 Merged',
 };
 
 const MAX_BODY_LENGTH = 300;
 
-function isBot(user: { type?: string } | undefined): boolean {
+function isBot(user: GitHubUser | undefined): boolean {
   return user?.type === 'Bot';
 }
 
-/* Maps a webhook delivery to a notification, applying the same gates as the
-   notify.yml router and the home-infra caller's event filter. Returns null for
-   anything that should not notify. */
+/* True for activity by the repository owner, who does not need telling about it. */
+function isOwner(user: GitHubUser | undefined, owner: string | undefined): boolean {
+  return owner !== undefined && user?.login === owner;
+}
+
+/* A comment or review from a person who is not the owner. */
+function fromSomeoneElse(user: GitHubUser | undefined, owner: string | undefined): boolean {
+  return !isBot(user) && !isOwner(user, owner);
+}
+
 export function toPrNotification(event: string, payload: GitHubWebhookPayload): PrNotification | null {
-  const repository = payload.repository?.html_url ?? '';
+  const repository = payload.repository?.full_name ?? payload.repository?.html_url ?? '';
+  const owner = payload.repository?.owner?.login;
   const pr = payload.pull_request;
 
   switch (event) {
     case 'pull_request': {
-      // The Actions callers filter pull_request on `branches: [main]`, the base branch
       if (!pr || pr.base?.ref !== payload.repository?.default_branch) return null;
 
-      const common = {
-        repository,
-        title: pr.title,
-        actor: pr.user?.login,
-        link: pr.html_url,
-      };
-      const branches = { branchHead: pr.head?.ref, branchBase: pr.base?.ref };
+      if (payload.action === 'closed' && pr.merged) {
+        const branch = pr.head?.ref && pr.base?.ref ? `${pr.head.ref} → ${pr.base.ref}` : undefined;
+        return { kind: 'merged', reason: '', title: pr.title, branch, repository, link: pr.html_url };
+      }
+      if (
+        payload.action === 'review_requested' &&
+        isOwner(payload.requested_reviewer, owner) &&
+        !isOwner(payload.sender, owner)
+      ) {
+        return {
+          kind: 'needs_you',
+          reason: 'Review requested',
+          title: pr.title,
+          actor: payload.sender?.login,
+          repository,
+          link: pr.html_url,
+        };
+      }
+      return null;
+    }
 
-      if (payload.action === 'opened') {
-        return { eventType: 'pr_opened', ...common, ...branches, commits: pr.commits };
+    case 'pull_request_review': {
+      const { review } = payload;
+      if (payload.action !== 'submitted' || isOwner(review?.user, owner)) return null;
+
+      const common = {
+        title: pr?.title,
+        actor: review?.user?.login,
+        repository,
+        link: review?.html_url ?? pr?.html_url,
+      };
+      if (review?.state === 'approved') return { kind: 'ready', reason: '', ...common };
+      if (review?.state === 'changes_requested') {
+        return { kind: 'needs_you', reason: 'Changes requested', body: review.body, ...common };
       }
-      if (payload.action === 'closed') {
-        return { eventType: pr.merged ? 'pr_merged' : 'pr_closed', ...common, ...branches };
-      }
-      if (payload.action === 'review_requested') {
-        return { eventType: 'pr_review_requested', ...common, reviewer: payload.requested_reviewer?.login };
+      /* A bot's plain review is the Claude reviewer's thread traffic, which ends in an approval. */
+      if (review?.state === 'commented' && fromSomeoneElse(review.user, owner)) {
+        return { kind: 'needs_you', reason: 'New review', body: review.body, ...common };
       }
       return null;
     }
 
     case 'issue_comment': {
       const { comment, issue } = payload;
-      if (payload.action !== 'created' || !issue?.pull_request || isBot(comment?.user)) return null;
+      if (payload.action !== 'created' || !issue?.pull_request || !fromSomeoneElse(comment?.user, owner)) return null;
       return {
-        eventType: 'pr_commented',
-        repository,
+        kind: 'needs_you',
+        reason: 'New comment',
         title: issue.title,
         actor: comment?.user?.login,
         body: comment?.body,
-        link: comment?.html_url,
-      };
-    }
-
-    case 'pull_request_review_comment': {
-      const { comment } = payload;
-      if (payload.action !== 'created' || isBot(comment?.user)) return null;
-      return {
-        eventType: 'pr_review_comment',
         repository,
-        title: pr?.title,
-        actor: comment?.user?.login,
-        file: comment?.path,
-        body: comment?.body,
         link: comment?.html_url,
-      };
-    }
-
-    case 'pull_request_review': {
-      const { review } = payload;
-      if (payload.action !== 'submitted' || isBot(review?.user)) return null;
-      return {
-        eventType: 'pr_review',
-        repository,
-        status: review?.state,
-        title: pr?.title,
-        actor: review?.user?.login,
-        link: pr?.html_url,
       };
     }
 
@@ -148,51 +115,25 @@ export function toPrNotification(event: string, payload: GitHubWebhookPayload): 
   }
 }
 
-function header(n: PrNotification): string {
-  if (n.eventType === 'pr_review') {
-    const status = n.status ?? '';
-    const [emoji, label] = REVIEW_HEADERS[status] ?? ['👀', status || 'Review'];
-    return `${emoji} PR Review: ${label}`;
-  }
-  return FIXED_HEADERS[n.eventType];
-}
-
 export function formatPrNotification(n: PrNotification): string {
-  const title = n.title ?? '';
-  const actor = n.actor ?? '';
-  const reviewer = n.reviewer ?? '';
-  const branchHead = n.branchHead ?? '';
-  const branchBase = n.branchBase ?? '';
-  const file = n.file ?? '';
-  const link = n.link ?? '';
+  const header = n.reason ? `${HEADERS[n.kind]}: ${n.reason}` : HEADERS[n.kind];
 
-  let body = n.body ?? '';
+  let body = (n.body ?? '').trim();
   if (body.length > MAX_BODY_LENGTH) {
     body = `${body.substring(0, MAX_BODY_LENGTH)}...`;
   }
 
-  const branch = branchHead && branchBase ? `${branchHead} → ${branchBase}` : branchHead || branchBase;
+  const by = n.kind === 'ready' ? 'Approved by' : 'By';
+  const lines = [
+    n.title && `📝 ${n.title}`,
+    n.actor && `👤 ${by} ${n.actor}`,
+    body && `💭 ${body}`,
+    n.branch && `🌿 ${n.branch}`,
+    n.repository && `📦 ${n.repository}`,
+    n.link && `🔗 ${n.link}`,
+  ].filter(Boolean);
 
-  /* The action renders a fetched commit list here. The Lambda holds no GitHub
-     token, so it shows the payload's commit count instead. */
-  const commits = n.commits === undefined ? '' : `${n.commits}`;
-
-  const fields: Record<FieldKey, string> = {
-    title: title && `📝 Title: ${title}`,
-    author: actor && `👤 Author: ${actor}`,
-    requester: actor && `👤 Requester: ${actor}`,
-    review_by: actor && `👤 Reviewer: ${actor}`,
-    reviewer: reviewer && `🔎 Reviewer: ${reviewer}`,
-    branch: branch && `🌿 Branch: ${branch}`,
-    file: file && `📄 File: ${file}`,
-    body: body && `💭 Comment: ${body}`,
-    repository: `📦 Repository: ${n.repository}`,
-    link_pr: link && `🔗 Pull request: ${link}`,
-    commits: commits && `📋 Commits: ${commits}`,
-  };
-
-  const lines = LAYOUT[n.eventType].map((key) => fields[key]).filter(Boolean);
-  return `${header(n)}\n\n${lines.join('\n')}`;
+  return `${header}\n\n${lines.join('\n')}`;
 }
 
 export function buildGitHubMessage(event: string, payload: GitHubWebhookPayload): string | null {

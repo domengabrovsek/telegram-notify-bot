@@ -36,7 +36,13 @@ Plain text only, 4096 characters max. The endpoint always answers `200` so Teleg
 
 ## GitHub webhooks
 
-A request carrying an `X-GitHub-Event` header is a GitHub repository webhook. The handler checks `X-Hub-Signature-256` against the secret in SSM `/telegram-notify-bot/github-webhook-secret`, which OpenTofu generates. It then sends the admin chat the same PR message the github-actions notify workflow builds.
+A request carrying an `X-GitHub-Event` header is a GitHub repository webhook. The handler checks `X-Hub-Signature-256` against the secret in SSM `/telegram-notify-bot/github-webhook-secret`, which OpenTofu generates. It then sends the admin chat a PR message only when the event is actionable (`src/services/github-message.ts`):
+
+- ✅ **Ready to merge**: an approving review. The Claude reviewer approves only once none of its threads is open.
+- 🟡 **Needs you**: changes requested, a review requested from the repo owner, or someone other than the owner commenting or reviewing.
+- 🟣 **Merged**: a PR merged into the default branch.
+
+Opened, pushed and unmerged-closed PRs, bot comments, the Claude reviewer's thread traffic and the owner's own activity send nothing.
 
 - A bad or missing signature gets `401` and sends nothing. `ping` and unhandled events get `200` and send nothing.
 - It handles `pull_request` (opened, closed, review_requested) on the default branch, `issue_comment` (created, on a PR), `pull_request_review` (submitted) and `pull_request_review_comment` (created). Comments and reviews by bots are skipped.
