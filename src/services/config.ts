@@ -1,5 +1,5 @@
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
-import type { TelegramConfig } from '@/types';
+import type { BotTarget, TelegramConfig } from '@/types';
 
 // Reuses connection across Lambda invocations in the same container
 const ssmClient = new SSMClient({ region: process.env.AWS_REGION || 'eu-central-1' });
@@ -24,6 +24,11 @@ function getCachedValue(key: string): string | undefined {
 
 function setCachedValue(key: string, value: string): void {
   parameterCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+/* Drops one cached parameter, so the next read fetches it again. */
+export function forgetParameter(parameterName: string): void {
+  parameterCache.delete(parameterName);
 }
 
 // Exported for testing - allows clearing the cache between test runs
@@ -95,4 +100,32 @@ export async function getTelegramConfig(): Promise<TelegramConfig> {
           .filter(Boolean);
 
   return { botToken, adminChatId, additionalChatIds: additionalChatIdArray };
+}
+
+/* The reminders service owns the Jarvis bot, so its env blob stays the one place the
+   token is rotated. */
+export const JARVIS_PARAMETER = '/personal-api/reminders';
+
+function envValue(blob: string, key: string): string | undefined {
+  for (const line of blob.split('\n')) {
+    const separator = line.indexOf('=');
+    if (separator > 0 && line.slice(0, separator).trim() === key) {
+      return line
+        .slice(separator + 1)
+        .trim()
+        .replace(/^["']|["']$/g, '');
+    }
+  }
+  return undefined;
+}
+
+/* Reads the Jarvis bot token and the owner's chat with it from the reminders env blob. */
+export async function getJarvisTarget(): Promise<BotTarget> {
+  const blob = await getParameter(JARVIS_PARAMETER, 'Jarvis bot env');
+  const botToken = envValue(blob, 'TELEGRAM_BOT_TOKEN');
+  const chatId = envValue(blob, 'TELEGRAM_CHAT_ID');
+  if (!botToken || !chatId) {
+    throw new Error(`Configuration error: ${JARVIS_PARAMETER} lacks TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID`);
+  }
+  return { botToken, chatId };
 }

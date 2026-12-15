@@ -73,6 +73,8 @@ export interface TelegramChat {
 export interface TelegramMessage {
   update_id?: number;
   chat_id?: string;
+  /* 'jarvis' sends through the Jarvis bot instead of this one. */
+  bot?: string;
   message: {
     message_id?: number;
     from?: TelegramFrom;
@@ -80,6 +82,12 @@ export interface TelegramMessage {
     date?: number;
     text: string;
   };
+}
+
+/* Where a message sent as Jarvis goes: its bot token and the owner's chat with it. */
+export interface BotTarget {
+  botToken: string;
+  chatId: string;
 }
 
 // Configuration returned from SSM Parameter Store

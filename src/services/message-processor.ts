@@ -1,5 +1,5 @@
 import { buildSecurityAlert, isAuthorized } from '@/auth/authorizer';
-import { getTelegramConfig } from '@/services/config';
+import { forgetParameter, getJarvisTarget, getTelegramConfig, JARVIS_PARAMETER } from '@/services/config';
 import { sendMessage } from '@/services/telegram-client';
 import { extractMessageText, parseAndValidateBody } from '@/validators/message-validator';
 
@@ -50,10 +50,34 @@ export async function processMessage(rawBody: string): Promise<void> {
       return;
     }
 
+    if (body.bot === 'jarvis' && (await sentAsJarvis(messageText))) return;
+    if (body.bot !== undefined && body.bot !== 'jarvis') {
+      console.warn(`Unknown bot "${body.bot}", sending with the default bot`);
+    }
+
     await sendMessage(messageText, body.chat_id, config.botToken);
     console.log(`Message sent successfully to chat ${body.chat_id}: ${messageText}`);
     return;
   }
 
   console.error('No chat_id provided in request');
+}
+
+/* Sends through the Jarvis bot. On any failure it forgets the cached token, so a
+   rotated one is read on the next call, and returns false so the caller falls back to
+   the default bot and the message still arrives. */
+async function sentAsJarvis(text: string): Promise<boolean> {
+  try {
+    const target = await getJarvisTarget();
+    await sendMessage(text, target.chatId, target.botToken);
+    console.log(`Message sent as Jarvis: ${text}`);
+    return true;
+  } catch (error) {
+    console.error(
+      'Jarvis send failed, falling back to the default bot:',
+      error instanceof Error ? error.message : error,
+    );
+    forgetParameter(JARVIS_PARAMETER);
+    return false;
+  }
 }
