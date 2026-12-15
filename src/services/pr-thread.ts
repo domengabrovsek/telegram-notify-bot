@@ -133,7 +133,7 @@ async function post(record: PrRecord, token: string, previous: number | undefine
   const messageId = await sendMessage(renderPrMessage(record), record.chatId, token);
   if (messageId === undefined) throw new Error('Telegram returned no message id');
   if (!(await setMessageId(record.key, messageId, previous))) {
-    console.warn(`Another invocation already replaced the message for ${record.key}`);
+    console.warn('Another invocation already replaced the PR message');
   }
   await react(record, messageId, token);
   return messageId;
@@ -146,7 +146,7 @@ async function edit(record: PrRecord, messageId: number, token: string): Promise
     await editMessageText(renderPrMessage(record), record.chatId, messageId, token);
   } catch (error) {
     if (!(error instanceof TelegramError) || error.statusCode !== 400) throw error;
-    console.warn(`PR message for ${record.key} cannot be edited (${error.description}), sending a new one`);
+    console.warn('PR message cannot be edited, sending a new one:', { statusCode: error.statusCode });
     return post(record, token, messageId);
   }
   await react(record, messageId, token);

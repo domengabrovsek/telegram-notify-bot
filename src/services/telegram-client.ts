@@ -66,7 +66,7 @@ async function callTelegram(
         continue;
       }
 
-      console.error(`Telegram ${method} failed:`, { statusCode: response.status, error: errorDescription });
+      console.error('Telegram call failed:', { method, statusCode: response.status, error: errorDescription });
       throw new TelegramError(failure, response.status, errorDescription);
     } catch (error) {
       if (error instanceof TelegramError) throw error;
@@ -82,7 +82,7 @@ async function callTelegram(
         continue;
       }
 
-      console.error(`Error calling Telegram ${method}:`, lastError.message);
+      console.error('Error calling Telegram:', { method, error: lastError.name });
     }
   }
 
