@@ -173,6 +173,42 @@ resource "aws_iam_role_policy" "lambda_ssm_access" {
   })
 }
 
+/* One row per PR message: which chat and bot posted it, its message id and the
+   event timeline. Rows expire about 60 days after the PR's last event. */
+resource "aws_dynamodb_table" "pr_messages" {
+  name         = "${var.project_name}-pr-messages"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "pk"
+  tags         = var.tags
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+}
+
+resource "aws_iam_role_policy" "lambda_pr_messages" {
+  name = "${var.project_name}-pr-messages"
+  role = aws_iam_role.lambda_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "AllowPrMessageReadWrite"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Resource = aws_dynamodb_table.pr_messages.arn
+      }
+    ]
+  })
+}
+
 # Lambda function
 resource "aws_lambda_function" "telegram_bot" {
   filename         = data.archive_file.lambda_zip.output_path
@@ -189,7 +225,8 @@ resource "aws_lambda_function" "telegram_bot" {
 
   environment {
     variables = {
-      NODE_ENV = "production"
+      NODE_ENV          = "production"
+      PR_MESSAGES_TABLE = aws_dynamodb_table.pr_messages.name
       # AWS region is automatically available via AWS_REGION environment variable
       # SSM parameter names are hardcoded in application code
     }
@@ -200,6 +237,7 @@ resource "aws_lambda_function" "telegram_bot" {
   depends_on = [
     aws_iam_role_policy_attachment.lambda_basic_execution,
     aws_iam_role_policy.lambda_ssm_access,
+    aws_iam_role_policy.lambda_pr_messages,
     aws_cloudwatch_log_group.lambda_logs,
     aws_ssm_parameter.bot_token,
     aws_ssm_parameter.admin_chat_id,
