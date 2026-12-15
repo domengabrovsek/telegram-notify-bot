@@ -56,7 +56,7 @@ export async function processMessage(rawBody: string): Promise<void> {
     }
 
     await sendMessage(messageText, body.chat_id, config.botToken);
-    console.log(`Message sent successfully to chat ${body.chat_id}`);
+    console.log('Message sent successfully');
     return;
   }
 
