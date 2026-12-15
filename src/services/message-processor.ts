@@ -52,7 +52,7 @@ export async function processMessage(rawBody: string): Promise<void> {
 
     if (body.bot === 'jarvis' && (await sentAsJarvis(messageText))) return;
     if (body.bot !== undefined && body.bot !== 'jarvis') {
-      console.warn(`Unknown bot "${body.bot}", sending with the default bot`);
+      console.warn('Unknown bot requested, sending with the default bot');
     }
 
     await sendMessage(messageText, body.chat_id, config.botToken);
