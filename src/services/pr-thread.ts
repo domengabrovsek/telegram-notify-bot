@@ -1,5 +1,5 @@
 import { getJarvisTarget, getTelegramConfig } from '@/services/config';
-import { nextStatus, type PrStatus, REACTIONS, renderPrMessage } from '@/services/pr-status';
+import { isMerged, nextStatus, type PrStatus, REACTIONS, renderPrMessage } from '@/services/pr-status';
 import {
   type BotName,
   createPr,
@@ -101,6 +101,12 @@ async function commit(input: PrEventInput, target: PostTarget | undefined): Prom
     if (input.deliveryId && current.deliveries.includes(input.deliveryId)) {
       return { record: current, created: false };
     }
+    /* Events without a delivery id come from the direct API; a repeat of the
+       last entry adds nothing and must not push real events out of the timeline. */
+    const last = current.timeline.at(-1);
+    if (!input.deliveryId && last?.status === input.status && last.note === input.note) {
+      return { record: current, created: false };
+    }
 
     const record = withEvent(current, input, now);
     if (await replacePr(record, current.version)) return { record, created: false };
@@ -190,11 +196,11 @@ export async function applyPrEvent(input: PrEventInput, target: PostTarget): Pro
   return sync(committed);
 }
 
-/* Records an event only on a PR that already has a message in chatId. 'missing'
-   tells the caller to send its own message instead. */
+/* Records a deploy only on a merged PR that already has a message in chatId.
+   'missing' tells the caller to send its own message instead. */
 export async function attachToPr(input: PrEventInput, chatId: string): Promise<PrOutcome> {
   const existing = await getPr(prKey(input.repo, input.number));
-  if (!existing || existing.chatId !== chatId) return 'missing';
+  if (!existing || existing.chatId !== chatId || !isMerged(existing.status)) return 'missing';
   const committed = await commit(input, undefined);
   if (!committed) return 'missing';
   return sync(committed);

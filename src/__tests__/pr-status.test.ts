@@ -45,6 +45,9 @@ describe('nextStatus', () => {
     ['merged', 'open'],
     ['deployed', 'approved'],
     ['closed', 'needs_you'],
+    ['open', 'deployed'],
+    ['approved', 'deploy_failed'],
+    ['closed', 'deployed'],
   ])('keeps %s when a late or stray %s arrives', (current, event) => {
     expect(nextStatus(current, event)).toBe(current);
   });

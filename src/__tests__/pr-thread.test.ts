@@ -269,6 +269,23 @@ describe('attachToPr', () => {
     expect(table.size).toBe(0);
   });
 
+  it('reports missing for a PR that is not merged, so a deploy cannot relabel it', async () => {
+    await applyPrEvent(event({ deliveryId: 'd1' }), target);
+
+    expect(await attachToPr(event({ status: 'deployed', note: 'Deployed' }), '111')).toBe('missing');
+    expect(table.get(key)?.status).toBe('open');
+    expect(table.get(key)?.timeline).toHaveLength(1);
+  });
+
+  it('does not repeat an identical deploy in the timeline', async () => {
+    await applyPrEvent(event({ deliveryId: 'd1' }), target);
+    await applyPrEvent(event({ status: 'merged', note: 'Merged', deliveryId: 'd2' }), target);
+
+    for (let i = 0; i < 5; i++) await attachToPr(event({ status: 'deployed', note: 'Deployed' }), '111');
+
+    expect(table.get(key)?.timeline.map((e) => e.status)).toEqual(['open', 'merged', 'deployed']);
+  });
+
   it("reports missing when the message lives in another chat than the caller's", async () => {
     await applyPrEvent(event({ deliveryId: 'd1' }), target);
 

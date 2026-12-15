@@ -45,12 +45,19 @@ const MERGED_FAMILY: PrStatus[] = ['merged', 'deployed', 'deploy_failed'];
 const MAX_TITLE_LENGTH = 200;
 const MAX_MESSAGE_LENGTH = 4096;
 
+export function isMerged(status: PrStatus): boolean {
+  return MERGED_FAMILY.includes(status);
+}
+
 /* The status after an event. Webhooks arrive out of order and get redelivered, so
-   a late "opened" must not undo a review, and nothing but a deploy moves a merged PR. */
+   a late "opened" must not undo a review. Only a deploy moves a merged PR, and a
+   deploy moves nothing else, because the direct API that reports it is guarded
+   by a chat id, not a secret. */
 export function nextStatus(current: PrStatus | undefined, event: PrStatus): PrStatus {
   if (current === undefined) return event;
-  if (event === 'deployed' || event === 'deploy_failed') return event;
-  if (MERGED_FAMILY.includes(current)) return current;
+  const deploy = event === 'deployed' || event === 'deploy_failed';
+  if (isMerged(current)) return deploy ? event : current;
+  if (deploy) return current;
   if (event === 'open') return current === 'closed' ? 'open' : current;
   if (current === 'closed') return current;
   return event;

@@ -49,7 +49,7 @@ A deploy notification can land on the PR's message instead of arriving as a new 
 }
 ```
 
-`state` is `deployed` or `deploy_failed`. If the PR has a message in that same chat, the Lambda adds the deploy to its timeline, edits it and sets the reaction, and sends nothing else. If it has none, or `pr`/`state` is malformed, or the attach fails, the text goes out as a normal message. The `chat_id` allow-list check runs first either way.
+`state` is `deployed` or `deploy_failed`. If the PR is merged and has a message in that same chat, the Lambda adds the deploy to its timeline, edits it and sets the reaction, and sends nothing else. A repeat of the last deploy entry is not added again. If the PR has no message or is not merged, or `pr`/`state` is malformed, or the attach fails, the text goes out as a normal message. The `chat_id` allow-list check runs first either way.
 
 ## GitHub webhooks
 
